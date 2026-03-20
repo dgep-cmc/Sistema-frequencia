@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Formulário de Frequência - CMC</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        body { background-color: #f4f7f6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { border: none; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        .input-justificativa { transition: all 0.2s ease-in-out; }
+        .input-justificativa:disabled { background-color: #e9ecef; border-color: transparent; }
+        .logo-camara { max-height: 90px; object-fit: contain; }
+    </style>
+</head>
+<body>
+
+<div class="container mt-4 mb-5">
+    <div class="card p-5">
+        
+        <div class="text-center border-bottom mb-4 pb-4">
+            <img id="imgLogoTela" src="" alt="Logo Câmara Municipal" class="logo-camara mb-3">
+                 
+            <h2 class="text-primary fw-bold mb-1">Formulário de Frequência</h2>
+            <p class="text-muted mb-3">Cargos em Comissão - Câmara Municipal de Curitiba</p>
+            
+            <div id="statusConexao" class="badge bg-info text-white p-2" style="font-size: 0.85rem;">
+                <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                Conectando à base de dados...
+            </div>
+        </div>
+
+        <div class="row mb-4 bg-white p-4 border rounded shadow-sm">
+            <div class="col-md-8">
+                <label class="form-label fw-bold text-dark">1. Selecione a Lotação (Gabinete):</label>
+                <select id="selectGabinete" class="form-select border-primary shadow-sm" disabled>
+                    <option value="">Aguarde, carregando gabinetes...</option>
+                </select>
+            </div>
+            <div class="col-md-4 mt-3 mt-md-0">
+                <label class="form-label fw-bold text-dark">2. Mês/Ano de Referência:</label>
+                <input type="month" id="inputMesAno" class="form-control border-primary shadow-sm">
+            </div>
+        </div>
+
+        <div id="areaTabela" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-3 p-3 bg-light border rounded">
+                <h5 class="mb-0 text-secondary">Lotação: <span id="spanLotacao" class="text-primary fw-bold"></span></h5>
+                <h5 class="mb-0 text-secondary">Vereador(a) Responsável: <span id="spanVereador" class="text-primary fw-bold"></span></h5>
+            </div>
+            
+            <div class="table-responsive shadow-sm rounded border">
+                <table class="table table-bordered table-hover align-middle bg-white mb-0">
+                    <thead class="table-light text-secondary">
+                        <tr>
+                            <th scope="col" style="width: 120px;">Matrícula</th>
+                            <th scope="col">Nome do Servidor</th>
+                            <th scope="col" style="width: 220px;">Frequência</th>
+                            <th scope="col">Justificativa / Período</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaBody">
+                        </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex justify-content-between mt-4 border-top pt-4">
+                <button id="btnLimpar" class="btn btn-outline-secondary px-4 fw-bold">
+                    🔄 Limpar Seleção
+                </button>
+                <button id="btnGerarPDF" class="btn btn-success btn-lg px-5 fw-bold shadow">
+                    📄 Gerar PDF para Assinatura
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // =========================================================================================
+    // 🖼️ LOGO EM BASE64
+    // Esta técnica é obrigatória para inserir imagens em arquivos PDF gerados via JavaScript.
+    // Dica de Dev: Se quiser trocar por outra logo da CMC no futuro, acesse www.base64-image.de,
+    // converta seu PNG, copie o código e substitua a string gigante abaixo.
+    // =========================================================================================
+    const logoBase64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="; 
+    
+    // Configura a imagem da tela principal para puxar o Base64 
+    // (Substituindo a imagem de teste por um link online temporário para a tela ficar bonita até você pôr o seu base64 final)
+    document.getElementById("imgLogoTela").src = "https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Bras%C3%A3o_de_Curitiba.png/150px-Bras%C3%A3o_de_Curitiba.png";
+
+    // URL da sua planilha no Google
+    const API_URL = "https://script.google.com/macros/s/AKfycbzuC8L99cQQHRyxWhFivaBLH3M4vBtWoRr53aVOM7ZJX1wU8Bg7Qp58L3fTxFlHhS-YMA/exec";
+    
+    let baseGeral = []; 
+    let servidoresFiltrados = [];
+
+    // Inicialização
+    window.addEventListener('DOMContentLoaded', async () => {
+        const hoje = new Date();
+        const ano = hoje.getFullYear();
+        const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+        document.getElementById("inputMesAno").value = `${ano}-${mes}`;
+
+        try {
+            const resposta = await fetch(API_URL);
+            baseGeral = await resposta.json();
+            
+            if(!baseGeral || baseGeral.length === 0) throw new Error("Planilha vazia");
+
+            const gabinetesUnicos = [...new Set(baseGeral.map(item => item["Lotação"] || item["Lotação (Gabinete)"] || item["Lotacao"]))].filter(Boolean);
+            
+            const selectGabinete = document.getElementById("selectGabinete");
+            selectGabinete.innerHTML = '<option value="">Selecione o gabinete...</option>';
+            gabinetesUnicos.forEach(gab => {
+                selectGabinete.innerHTML += `<option value="${gab}">${gab}</option>`;
+            });
+            selectGabinete.disabled = false;
+
+            const statusLabel = document.getElementById("statusConexao");
+            statusLabel.className = "badge bg-success p-2";
+            statusLabel.innerHTML = "✓ Base atualizada com sucesso";
+            setTimeout(() => { statusLabel.style.display = 'none'; }, 3000);
+
+        } catch (erro) {
+            console.error(erro);
+            const statusLabel = document.getElementById("statusConexao");
+            statusLabel.className = "badge bg-danger p-2";
+            statusLabel.innerHTML = "⚠ Erro ao conectar com a planilha";
+            document.getElementById("selectGabinete").innerHTML = '<option value="">Erro ao carregar dados.</option>';
+        }
+    });
+
+    // Filtro de Gabinete
+    document.getElementById("selectGabinete").addEventListener("change", (e) => {
+        const gabineteSelecionado = e.target.value;
+        const tabelaBody = document.getElementById("tabelaBody");
+        tabelaBody.innerHTML = "";
+
+        if (!gabineteSelecionado) {
+            document.getElementById("areaTabela").classList.add("d-none");
+            return;
+        }
+
+        servidoresFiltrados = baseGeral.filter(s => (s["Lotação"] || s["Lotação (Gabinete)"] || s["Lotacao"]) === gabineteSelecionado);
+        
+        if (servidoresFiltrados.length > 0) {
+            const vereador = servidoresFiltrados[0]["Vereador"] || servidoresFiltrados[0]["Vereador Responsável"];
+            
+            document.getElementById("spanLotacao").textContent = gabineteSelecionado;
+            document.getElementById("spanVereador").textContent = vereador;
+
+            servidoresFiltrados.forEach((servidor, index) => {
+                const matricula = servidor["Matrícula"] || servidor["Matricula"] || "";
+                const nome = servidor["Nome do Servidor"] || servidor["Nome"] || "";
+
+                const tr = document.createElement("tr");
+                tr.innerHTML = `
+                    <td class="text-secondary fw-bold">${matricula}</td>
+                    <td class="fw-bold text-dark">${nome}</td>
+                    <td>
+                        <select class="form-select select-frequencia shadow-sm" data-index="${index}" onchange="habilitarJustificativa(this, ${index})">
+                            <option value="INTEGRAL">Presença Integral</option>
+                            <option value="PARCIAL">Falta / Parcial</option>
+                            <option value="ATESTADO">Atestado Médico</option>
+                            <option value="FERIAS">Férias</option>
+                        </select>
+                    </td>
+                    <td>
+                        <input type="text" class="form-control input-justificativa shadow-sm" id="justificativa-${index}" placeholder="Justificativa desnecessária" disabled>
+                    </td>
+                `;
+                tabelaBody.appendChild(tr);
+            });
+            document.getElementById("areaTabela").classList.remove("d-none");
+        }
+    });
+
+    window.habilitarJustificativa = function(selectElement, index) {
+        const inputJustificativa = document.getElementById(`justificativa-${index}`);
+        if (selectElement.value === "INTEGRAL") {
+            inputJustificativa.disabled = true;
+            inputJustificativa.value = "";
+            inputJustificativa.placeholder = "Justificativa desnecessária";
+            inputJustificativa.classList.remove("border-danger", "border-warning");
+        } else {
+            inputJustificativa.disabled = false;
+            inputJustificativa.placeholder = "Digite o motivo ou as datas...";
+            inputJustificativa.className = "form-control input-justificativa shadow-sm";
+            if(selectElement.value === "ATESTADO") inputJustificativa.classList.add("border-warning");
+            else inputJustificativa.classList.add("border-danger");
+            inputJustificativa.focus();
+        }
+    }
+
+    document.getElementById("btnLimpar").addEventListener("click", () => {
+        document.getElementById("selectGabinete").value = "";
+        document.getElementById("areaTabela").classList.add("d-none");
+    });
+
+    // =========================================================================================
+    // 📄 GERAÇÃO DO PDF COM LOGO NO CABEÇALHO
+    // =========================================================================================
+    document.getElementById("btnGerarPDF").addEventListener("click", () => {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        
+        const mesAnoInput = document.getElementById("inputMesAno").value;
+        const gabinete = document.getElementById("spanLotacao").textContent;
+        const vereador = document.getElementById("spanVereador").textContent;
+
+        if(!mesAnoInput) return alert("Selecione o Mês/Ano de referência.");
+
+        const [ano, mes] = mesAnoInput.split('-');
+        const nomeMes = new Date(ano, mes - 1).toLocaleString('pt-BR', { month: 'long' }).toUpperCase();
+        
+        // --- 1. ADICIONA A LOGO NO PDF ---
+        // Pega a URL que está na tela, mas para gerar o PDF de verdade depois, 
+        // usaremos a variável logoBase64 lá de cima se você adicionar a sua imagem.
+        const urlLogoOnline = document.getElementById("imgLogoTela").src;
+        
+        // Truque seguro para o PDF aceitar a logo da internet sem dar erro:
+        var img = new Image();
+        img.src = urlLogoOnline;
+        img.crossOrigin = "Anonymous"; // Libera o CORS
+        
+        img.onload = function() {
+            // Desenha a logo (Posição X: 14, Posição Y: 15, Largura: 25, Altura: 25)
+            doc.addImage(img, 'PNG', 14, 15, 25, 25);
+            
+            // --- 2. TEXTOS DO CABEÇALHO ---
+            doc.setFontSize(12); doc.setFont("helvetica", "bold");
+            // Centraliza o texto considerando o espaço da logo ao lado esquerdo
+            doc.text("FORMULÁRIO DE FREQUÊNCIA DE SERVIDORES", 110, 20, { align: 'center' });
+            doc.text("OCUPANTES DE CARGOS DE PROVIMENTO EM COMISSÃO", 110, 26, { align: 'center' });
+            doc.text("Câmara Municipal de Curitiba", 110, 32, { align: 'center' });
+            
+            doc.setFontSize(10); doc.setFont("helvetica", "normal");
+            doc.text("À Diretoria de Gestão de Recursos Humanos (DGRH),", 14, 52); // Desci um pouco o texto para caber a logo
+            
+            const textoLegal = `Em atenção ao disposto Lei Municipal nº 10.131/2000, com alterações conforme a Lei Municipal nº 14.082/2012 no Art. 7º, §4º e §6º no Art. 3º, que dispõe sobre o controle de frequência de servidores ocupantes de cargo de provimento em comissão, informamos, conforme demonstrado a seguir, a frequência dos servidores lotados neste Gabinete, relativa ao mês de ${nomeMes} DE ${ano}.`;
+            doc.text(textoLegal, 14, 62, { maxWidth: 180, align: 'justify' });
+
+            doc.setFont("helvetica", "bold");
+            doc.text(`Lotação: ${gabinete}`, 14, 90);
+            doc.text(`Vereador responsável: ${vereador}`, 14, 97);
+
+            // --- 3. CORPO DA TABELA ---
+            const linhasTabela = document.querySelectorAll("#tabelaBody tr");
+            const dadosParaPDF = [];
+
+            linhasTabela.forEach((tr, index) => {
+                const tds = tr.querySelectorAll("td");
+                const status = tr.querySelector(".select-frequencia").value;
+                const justificativa = document.getElementById(`justificativa-${index}`).value;
+                dadosParaPDF.push([
+                    tds[0].innerText, tds[1].innerText,
+                    status === 'INTEGRAL' ? 'INTEGRAL' : justificativa || status,
+                    status === 'ATESTADO' ? 'X' : '', 
+                    status === 'FERIAS' ? 'X' : ''
+                ]);
+            });
+
+            doc.autoTable({ 
+                startY: 105, 
+                headStyles: { fillColor: [230, 230, 230], textColor: [0,0,0], fontStyle: 'bold' }, 
+                head: [['Matrícula', 'Nome do Servidor', 'Faltas / Presença', 'Atestados*', 'Férias']], 
+                body: dadosParaPDF,
+                styles: { fontSize: 9 }
+            });
+
+            // --- 4. RODAPÉ E ASSINATURA ---
+            let finalY = doc.lastAutoTable.finalY + 10;
+            doc.setFontSize(8); doc.setFont("helvetica", "italic");
+            doc.text("*Em caso de afastamento por motivos de saúde, enviar os atestados para saude@cmc.pr.gov.br e mencionar as datas no presente relatório.", 14, finalY, { maxWidth: 180 });
+
+            doc.setFontSize(10); doc.setFont("helvetica", "normal");
+            doc.text(`Data: ${new Date().toLocaleDateString('pt-BR')}`, 14, finalY + 20);
+            
+            doc.text("____________________________________________________", 105, finalY + 40, { align: 'center' });
+            doc.text("Assinatura do Vereador", 105, finalY + 45, { align: 'center' });
+            doc.setFont("helvetica", "bold"); doc.text(vereador, 105, finalY + 50, { align: 'center' });
+
+            doc.setFontSize(7); doc.setFont("helvetica", "normal");
+            const baseLegalRodape = `Lei 10.131/2000, Art. 7°. § 7°: "Os Gabinetes Parlamentares devem enviar à Diretoria de Administração e Recursos Humanos da Câmara, para fins de registro e providências legais cabíveis, até dia 15 de cada mês, formulário de controle de frequência do pessoal nomeado para cargos de provimento em comissão, relativos ao mês anterior." Grifo nosso.`;
+            doc.text(baseLegalRodape, 14, 280, { maxWidth: 180, align: 'justify' });
+
+            // Salva o arquivo final com a logo já embutida!
+            doc.save(`Frequencia_${gabinete.replace(/\s+/g, '_')}_${ano}_${mes}.pdf`);
+        };
+    });
+</script>
+
+</body>
+</html>
